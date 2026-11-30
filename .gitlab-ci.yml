@@ -1,14 +1,12 @@
-
 stages:
   - verify
 
 hello-gitlab:
   stage: verify
-  image: alpine:3.20
   tags:
-    - gitlab--duo
+    - cloud-portal-windows
   script:
     - echo "Hello GitLab CI/CD!"
     - echo "Cloud Infrastructure Portal"
-    - echo "My first GitLab pipeline is running"
+    - echo "My first pipeline is running on my own Windows machine"
     - echo "Pipeline execution successful"
