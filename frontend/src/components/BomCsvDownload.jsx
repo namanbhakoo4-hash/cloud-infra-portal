@@ -1,3 +1,4 @@
+import { DownloadIcon, FileSpreadsheetIcon } from './Icons'
 
 function BomCsvDownload({ bomId, ticketId, className = '' }) {
   const downloadFile = async (format) => {
@@ -48,22 +49,24 @@ function BomCsvDownload({ bomId, ticketId, className = '' }) {
   }
 
   return (
-    <div className="flex flex-wrap gap-2">
+    <div className="bom-export-group">
       <button
         type="button"
-        className={className}
+        className={`${className} bom-export-btn`.trim()}
         onClick={() => downloadFile('csv')}
         disabled={!bomId}
       >
-        Download CSV
+        <DownloadIcon size={13} />
+        CSV
       </button>
       <button
         type="button"
-        className={className}
+        className={`${className} bom-export-btn`.trim()}
         onClick={() => downloadFile('xlsx')}
         disabled={!bomId}
       >
-        Download Excel
+        <FileSpreadsheetIcon size={13} />
+        Excel
       </button>
     </div>
   )

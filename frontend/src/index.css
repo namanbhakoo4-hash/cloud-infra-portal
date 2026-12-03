@@ -1,8 +1,4 @@
-* {
-  box-sizing: border-box;
-}
-
-body {
-  margin: 0;
-  font-family: Arial, sans-serif;
+/* Base overrides live in src/styles/design-system.css */
+#root {
+  min-height: 100vh;
 }

@@ -1,5 +1,5 @@
 
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { useNavigate } from 'react-router-dom'
 
@@ -8,6 +8,24 @@ import './UserDashboard.css'
 import './ExistingSubnetButtons.css'
 import RouteTableBuilder from '../components/RouteTableBuilder'
 import BomCsvDownload from '../components/BomCsvDownload'
+import AppShell from '../components/AppShell'
+import {
+  ArrowLeftIcon,
+  CheckCircleIcon,
+  ClockIcon,
+  CloudLogoIcon,
+  FilePlusIcon,
+  GlobeIcon,
+  LayersIcon,
+  LayoutGridIcon,
+  ListIcon,
+  NetworkIcon,
+  PlusIcon,
+  RefreshIcon,
+  RouteIcon,
+  ServerIcon,
+  XIcon
+} from '../components/Icons'
 import '../components/RouteTableBuilder.css'
 
 const API = ''
@@ -1101,11 +1119,11 @@ function UserDashboard() {
 
   const [regions, setRegions] = useState([])
 
-  const [availabilityZones, setAvailabilityZones] = useState([])
-
-  const [availabilityZonesLoading, setAvailabilityZonesLoading] = useState(false)
-
-  const [availabilityZonesError, setAvailabilityZonesError] = useState('')
+  const [azState, setAzState] = useState({
+    region: '',
+    zones: [],
+    error: ''
+  })
 
   const [instanceTypes, setInstanceTypes] = useState([])
 
@@ -1117,14 +1135,11 @@ function UserDashboard() {
 
   const [activeIndex, setActiveIndex] = useState(0)
 
-  const [pricing, setPricing] = useState({
-
+  const [pricingState, setPricingState] = useState({
+    key: '',
     status: 'Idle',
-
     data: null,
-
     message: ''
-
   })
 
   const active = resources[activeIndex]
@@ -1165,11 +1180,59 @@ function UserDashboard() {
       : selectedRouteTableVpc.vpcConfiguration?.subnets || []
     : []
 
+  const activeVpcSource = active?.ec2Configuration?.network?.vpcSource || ''
+
   const activeVpcRegion = isVpc
     ? active?.region || ''
-    : isEc2 && active?.ec2Configuration?.network?.vpcSource === 'bom'
+    : isEc2 && activeVpcSource === 'bom'
       ? selectedVpc?.region || ''
       : ''
+
+  const canLoadAvailabilityZones = Boolean(
+    showForm && cloudProvider === 'aws' && activeVpcRegion
+  )
+
+  const azMatchesCurrentRegion =
+    canLoadAvailabilityZones && azState.region === activeVpcRegion
+
+  const availabilityZones = azMatchesCurrentRegion ? azState.zones : []
+
+  const availabilityZonesError = azMatchesCurrentRegion ? azState.error : ''
+
+  const availabilityZonesLoading =
+    canLoadAvailabilityZones && azState.region !== activeVpcRegion
+
+  const effectiveEc2Region =
+    active?.region || (activeVpcSource === 'bom' ? selectedVpc?.region || '' : '')
+
+  const activeInstanceType = active?.instanceType || ''
+  const activeOperatingSystem = active?.operatingSystem || ''
+  const activeQuantity = active?.quantity
+  const activeStorage = active?.storage
+  const activeStorageType = active?.storageType || ''
+
+  const canEstimatePricing = Boolean(
+    showForm && isEc2 && effectiveEc2Region && activeInstanceType
+  )
+
+  const pricingKey = canEstimatePricing
+    ? JSON.stringify({
+        activeIndex,
+        cloudProvider,
+        region: effectiveEc2Region,
+        instanceType: activeInstanceType,
+        operatingSystem: activeOperatingSystem,
+        quantity: Number(activeQuantity),
+        storage: Number(activeStorage),
+        storageType: activeStorageType
+      })
+    : ''
+
+  const pricing = !canEstimatePricing
+    ? { status: 'Idle', data: null, message: '' }
+    : pricingState.key === pricingKey
+      ? pricingState
+      : { status: 'Loading', data: null, message: '' }
 
   const selectedSubnets = selectedVpc
     ? selectedVpc.vpcConfiguration?.mode === 'existing'
@@ -1398,35 +1461,25 @@ function UserDashboard() {
   }
 
 
-  async function loadBoms() {
-
+  const loadBoms = useCallback(async () => {
     try {
-
       const response = await fetch(`${API}/api/bom/my`, {
-
         headers: authHeaders()
-
       })
 
       const data = await response.json()
 
       if (!response.ok) {
-
         throw new Error(data.message || 'Unable to load BOMs.')
-
       }
 
       setBoms(Array.isArray(data) ? data : [])
-
     } catch (error) {
-
       setMessage(error.message)
-
     }
+  }, [])
 
-  }
-
-  async function loadMasterData(provider = 'aws') {
+  const loadMasterData = useCallback(async (provider = 'aws') => {
     setMasterDataLoading(true)
     try {
       const [regionsResponse, instanceResponse] = await Promise.all([
@@ -1460,81 +1513,53 @@ function UserDashboard() {
     } finally {
       setMasterDataLoading(false)
     }
-  }
+  }, [])
 
   useEffect(() => {
-
     async function initialize() {
-
       const token = localStorage.getItem('token')
 
       if (!token) {
-
         navigate('/', { replace: true })
-
         return
-
       }
 
       try {
-
         const response = await fetch(
-
           `${API}/api/auth/profile`,
-
           { headers: authHeaders() }
-
         )
 
         const data = await response.json()
 
         if (!response.ok || data.user?.role !== 'user') {
-
           localStorage.removeItem('token')
-
           navigate('/', { replace: true })
-
           return
-
         }
 
         setUser(data.user)
 
         await Promise.all([
-
           loadBoms(),
-
           loadMasterData('aws')
-
         ])
-
       } catch (error) {
-
         setMessage(error.message)
-
       } finally {
-
         setLoading(false)
-
       }
-
     }
 
     initialize()
-
-  }, [])
+  }, [loadBoms, loadMasterData, navigate])
 
   useEffect(() => {
-    if (!showForm || cloudProvider !== 'aws' || !activeVpcRegion) {
-      setAvailabilityZones([])
-      setAvailabilityZonesError('')
-      setAvailabilityZonesLoading(false)
+    if (!canLoadAvailabilityZones) {
       return
     }
     const controller = new AbortController()
     async function loadAvailabilityZones() {
-      setAvailabilityZonesLoading(true)
-      setAvailabilityZonesError('')
       try {
         const response = await fetch(
           `${API}/api/master-data/availability-zones?region=${encodeURIComponent(activeVpcRegion)}`,
@@ -1548,176 +1573,97 @@ function UserDashboard() {
         if (!response.ok) {
           throw new Error(data.message || 'Unable to load AWS Availability Zones.')
         }
-        setAvailabilityZones(Array.isArray(data.availabilityZones) ? data.availabilityZones : [])
-      } catch (error) {
-        if (error.name !== 'AbortError') {
-          setAvailabilityZones([])
-          setAvailabilityZonesError(error.message || 'Unable to load AWS Availability Zones.')
+        if (!controller.signal.aborted) {
+          setAzState({
+            region: activeVpcRegion,
+            zones: Array.isArray(data.availabilityZones) ? data.availabilityZones : [],
+            error: ''
+          })
         }
-      } finally {
-        if (!controller.signal.aborted) setAvailabilityZonesLoading(false)
+      } catch (error) {
+        if (error.name !== 'AbortError' && !controller.signal.aborted) {
+          setAzState({
+            region: activeVpcRegion,
+            zones: [],
+            error: error.message || 'Unable to load AWS Availability Zones.'
+          })
+        }
       }
     }
     loadAvailabilityZones()
     return () => controller.abort()
-  }, [showForm, cloudProvider, activeVpcRegion])
+  }, [canLoadAvailabilityZones, activeVpcRegion])
 
   useEffect(() => {
-
     const requestId = ++pricingRequest.current
 
-    if (
-
-      !showForm ||
-
-      !isEc2 ||
-
-      !(active?.region || (active?.ec2Configuration?.network?.vpcSource === 'bom' ? selectedVpc?.region : '')) ||
-
-      !active.instanceType
-
-    ) {
-
-      setPricing({
-
-        status: 'Idle',
-
-        data: null,
-
-        message: ''
-
-      })
-
+    if (!canEstimatePricing) {
       return
-
     }
 
     const controller = new AbortController()
 
-    setPricing({
-
-      status: 'Loading',
-
-      data: null,
-
-      message: ''
-
-    })
-
     const timer = setTimeout(async () => {
-
       try {
-
         const response = await fetch(
-
           `${API}/api/pricing/estimate`,
-
           {
-
             method: 'POST',
-
             headers: {
-
               'Content-Type': 'application/json'
-
             },
-
             body: JSON.stringify({
-
               cloudProvider,
-
-              region: active.region || (active.ec2Configuration?.network?.vpcSource === 'bom' ? selectedVpc?.region : ''),
-
-              instanceType: active.instanceType,
-
-              operatingSystem: active.operatingSystem,
-
-              quantity: Number(active.quantity),
-
-              storage: Number(active.storage),
-
-              storageType: active.storageType
-
+              region: effectiveEc2Region,
+              instanceType: activeInstanceType,
+              operatingSystem: activeOperatingSystem,
+              quantity: Number(activeQuantity),
+              storage: Number(activeStorage),
+              storageType: activeStorageType
             }),
-
             signal: controller.signal
-
           }
-
         )
 
         const data = await response.json()
 
         if (requestId !== pricingRequest.current) return
 
-        setPricing({
-
+        setPricingState({
+          key: pricingKey,
           status: response.ok &&
-
             data.status === 'Available'
-
               ? 'Available'
-
               : 'Unavailable',
-
           data: response.ok ? data : null,
-
           message: data.message || ''
-
         })
-
       } catch (error) {
-
-        if (error.name !== 'AbortError') {
-
-          setPricing({
-
+        if (error.name !== 'AbortError' && requestId === pricingRequest.current) {
+          setPricingState({
+            key: pricingKey,
             status: 'Unavailable',
-
             data: null,
-
             message: 'Pricing service unavailable.'
-
           })
-
         }
-
       }
-
     }, 350)
 
     return () => {
-
       clearTimeout(timer)
-
       controller.abort()
-
     }
-
   }, [
-
-    showForm,
-
-    activeIndex,
-
-    active?.service,
-
-    active?.instanceType,
-
-    active?.operatingSystem,
-
-    active?.quantity,
-
-    active?.storage,
-
-    active?.storageType,
-
-    active?.region,
-
-    selectedVpc?.region,
-
-    cloudProvider
-
+    canEstimatePricing,
+    pricingKey,
+    cloudProvider,
+    effectiveEc2Region,
+    activeInstanceType,
+    activeOperatingSystem,
+    activeQuantity,
+    activeStorage,
+    activeStorageType
   ])
 
   function resetForm() {
@@ -1739,23 +1685,15 @@ function UserDashboard() {
 
     setEditingBomId(null)
 
-    setPricing({ status: 'Idle', data: null, message: '' })
+    setAzState({ region: '', zones: [], error: '' })
+
+    setPricingState({ key: '', status: 'Idle', data: null, message: '' })
 
     setMessage('')
 
   }
 
-  function createNew() {
-
-    resetForm()
-
-    setShowForm(true)
-
-    window.scrollTo({ top: 0, behavior: 'smooth' })
-
-  }
-
-  async function editBom(bom) {
+    async function editBom(bom) {
 
     resetForm()
 
@@ -2211,7 +2149,7 @@ function UserDashboard() {
                             ))}
                           </select>
                           {availabilityZonesError ? (
-                            <small style={{ color: '#b91c1c' }}>{availabilityZonesError}</small>
+                            <small style={{ color: 'var(--danger-text)' }}>{availabilityZonesError}</small>
                           ) : null}
                         </Field>
 
@@ -2621,7 +2559,7 @@ function UserDashboard() {
                       ))}
                     </select>
                     {availabilityZonesError ? (
-                      <small style={{ color: '#b91c1c' }}>{availabilityZonesError}</small>
+                      <small style={{ color: 'var(--danger-text)' }}>{availabilityZonesError}</small>
                     ) : (
                       <small>
                         Development catalogue only. These are sample zone names, not live AWS account availability.
@@ -2773,7 +2711,7 @@ function UserDashboard() {
 
             </div>
 
-            <p style={{ color: '#92400e', fontSize: 13 }}>
+            <p style={{ color: 'var(--warning-text)', fontSize: 13 }}>
 
               NAT gateways and public IPv4 addresses can incur AWS
 
@@ -2834,11 +2772,11 @@ function UserDashboard() {
           </Field>
         </div>
         {!vpcOptions.length ? (
-          <p style={{ color: '#64748b', marginBottom: 0 }}>
+          <p style={{ color: 'var(--text-muted)', marginBottom: 0 }}>
             Add a VPC resource first, then return here to configure its route tables.
           </p>
         ) : !selectedRouteTableVpc ? (
-          <p style={{ color: '#64748b', marginBottom: 0 }}>
+          <p style={{ color: 'var(--text-muted)', marginBottom: 0 }}>
             Select a VPC to view and configure its route tables.
           </p>
         ) : (
@@ -3727,7 +3665,7 @@ function UserDashboard() {
 
                   {(network.securityGroup?.[field] || []).length === 0 ? (
 
-                    <p style={{ color: '#64748b', fontSize: 13 }}>
+                    <p style={{ color: 'var(--text-muted)', fontSize: 13 }}>
 
                       No {title.toLowerCase()} configured. Add rules to define permitted traffic.
 
@@ -3871,7 +3809,7 @@ function UserDashboard() {
 
               ))}
 
-              <small style={{ display: 'block', marginTop: 12, color: '#64748b' }}>
+              <small style={{ display: 'block', marginTop: 12, color: 'var(--text-muted)' }}>
 
                 Use restricted CIDR ranges. Avoid 0.0.0.0/0 for administrative ports such as SSH (22) and RDP (3389).
 
@@ -4011,284 +3949,265 @@ function UserDashboard() {
   }
 
   if (loading) {
-
     return (
-
-      <div className="user-dashboard-loading">
-
-        Loading your CloudOps workspace...
-
+      <div className="cloudops-loader-shell">
+        <div className="cloudops-loader-spinner" />
+        <div className="cloudops-loader-text">
+          Loading your CloudOps workspace...
+        </div>
       </div>
-
     )
-
   }
 
+  const pendingCount = boms.filter((bom) => bom.status === 'Pending Review').length
+  const approvedCount = boms.filter((bom) => bom.status === 'Approved').length
+  const changesCount = boms.filter((bom) => bom.status === 'Changes Requested').length
+
+  const navSections = [
+    {
+      label: 'Workspace',
+      items: [
+        {
+          id: 'overview',
+          label: 'Overview',
+          icon: <LayoutGridIcon size={16} />,
+          active: !showForm,
+          onClick: () => {
+            setShowForm(false)
+            window.scrollTo({ top: 0, behavior: 'smooth' })
+          }
+        },
+        {
+          id: 'builder',
+          label: editingBomId ? 'Edit BOM' : 'BOM Builder',
+          icon: <FilePlusIcon size={16} />,
+          active: showForm,
+          badge: showForm ? `Step ${formPage}/2` : '',
+          onClick: () => {
+            setShowForm(true)
+            window.scrollTo({ top: 0, behavior: 'smooth' })
+          }
+        },
+        {
+          id: 'requests',
+          label: 'My BOM Requests',
+          icon: <ListIcon size={16} />,
+          active: false,
+          badge: boms.length,
+          onClick: () => {
+            setShowForm(false)
+            setTimeout(() => {
+              document.getElementById('my-bom-requests')?.scrollIntoView({ behavior: 'smooth' })
+            }, 60)
+          }
+        }
+      ]
+    },
+    {
+      label: 'Cloud Platforms',
+      items: [
+        {
+          id: 'providers',
+          label: 'Switch Provider',
+          icon: <GlobeIcon size={16} />,
+          active: false,
+          onClick: () => navigate('/cloud-provider')
+        }
+      ]
+    }
+  ]
+
   return (
-
-    <div className="user-dashboard">
-
-      <header className="user-topbar">
-
-        <div className="user-brand">
-
-          <div className="user-brand-icon">☁</div>
-
-          <div>
-
-            <div className="user-brand-name">
-
-              CloudOps Portal
-
-            </div>
-
-            <div className="user-brand-subtitle">
-
-              Infrastructure Management
-
-            </div>
-
-          </div>
-
-        </div>
-
-        <div className="user-header-actions">
-
-          <span className="user-role-label">
-
-            User Workspace
-
-          </span>
-
-          <div className="user-avatar">
-
-            {user?.name?.charAt(0)?.toUpperCase() || 'U'}
-
-          </div>
-
+    <AppShell
+      workspaceName="AWS Console"
+      workspaceTag="USER"
+      pageTitle={showForm ? (editingBomId ? 'Edit BOM Request' : 'BOM Builder') : 'Overview'}
+      user={user}
+      navSections={navSections}
+      onLogout={() => {
+        localStorage.removeItem('token')
+        navigate('/', { replace: true })
+      }}
+      headerActions={
+        showForm ? (
           <button
-
-            className="user-logout"
-
+            type="button"
+            className="user-topbar-secondary"
             onClick={() => {
-
-              localStorage.removeItem('token')
-
-              navigate('/', { replace: true })
-
+              resetForm()
+              setShowForm(false)
             }}
-
           >
-
-            Logout
-
+            <ArrowLeftIcon size={14} />
+            <span>Back to Overview</span>
           </button>
-
-        </div>
-
-      </header>
-
-      <main className="user-main">
-
-        <div className="user-welcome">
-
-          <div>
-
-            <div className="user-page-eyebrow">
-
-              CLOUD INFRASTRUCTURE
-
-            </div>
-
-            <h1>Welcome back, {user?.name || 'User'}</h1>
-
-            <p>
-
-              Manage infrastructure requests and track approvals.
-
-            </p>
-
-          </div>
-
-
-
-        </div>
-
-        <div className="user-stats-grid">
-
-          {[
-
-            ['Total Requests', boms.length, '▤', 'icon-blue'],
-
-            [
-
-              'Pending Review',
-
-              boms.filter((bom) =>
-
-                bom.status === 'Pending Review'
-
-              ).length,
-
-              '◷',
-
-              'icon-orange'
-
-            ],
-
-            [
-
-              'Approved',
-
-              boms.filter((bom) =>
-
-                bom.status === 'Approved'
-
-              ).length,
-
-              '✓',
-
-              'icon-green'
-
-            ],
-
-            [
-
-              'Changes Requested',
-
-              boms.filter((bom) =>
-
-                bom.status === 'Changes Requested'
-
-              ).length,
-
-              '↻',
-
-              'icon-purple'
-
-            ]
-
-          ].map(([title, value, icon, color]) => (
-
-            <div className="user-stat-card" key={title}>
-
-              <div className="user-stat-top">
-
-                <span>{title}</span>
-
-                <span className={`user-stat-icon ${color}`}>
-
-                  {icon}
-
-                </span>
-
+        ) : (
+          <button
+            type="button"
+            className="user-topbar-primary"
+            onClick={() => setShowForm(true)}
+          >
+            <PlusIcon size={14} />
+            <span>New BOM</span>
+          </button>
+        )
+      }
+    >
+      <div className="user-view">
+        {!showForm && (
+          <>
+            <div className="user-welcome">
+              <div>
+                <h1>Welcome back, {user?.name || 'User'}</h1>
+                <p>
+                  Configure AWS infrastructure blueprints, estimate monthly EC2
+                  costs, and track engineer approvals.
+                </p>
               </div>
-
-              <div className="user-stat-value">{value}</div>
-
             </div>
 
-          ))}
+            <div className="user-stats-grid">
+              {[
+                ['Total Requests', boms.length, <LayersIcon key="total" size={16} />, 'icon-indigo', 'glow-indigo', 'indigo', 'All BOMs', boms.length ? 100 : 0],
+                ['Pending Review', pendingCount, <ClockIcon key="pending" size={16} />, 'icon-amber', 'glow-amber', 'amber', 'In queue', boms.length ? (pendingCount / boms.length) * 100 : 0],
+                ['Approved', approvedCount, <CheckCircleIcon key="approved" size={16} />, 'icon-emerald', 'glow-emerald', 'emerald', boms.length ? `${Math.round((approvedCount / boms.length) * 100)}%` : '0%', boms.length ? (approvedCount / boms.length) * 100 : 0],
+                ['Changes Requested', changesCount, <RefreshIcon key="changes" size={16} />, 'icon-violet', 'glow-violet', 'violet', 'Revisions', boms.length ? (changesCount / boms.length) * 100 : 0]
+              ].map(([title, value, icon, color, glow, fill, chip, pct]) => (
+                <div className={`user-stat-card ${glow}`} key={title}>
+                  <div className="user-stat-top">
+                    <span>{title}</span>
+                    <span className={`user-stat-icon ${color}`}>
+                      {icon}
+                    </span>
+                  </div>
+                  <div className="user-stat-val-row">
+                    <div className="user-stat-value">{value}</div>
+                    <span className="user-stat-chip">{chip}</span>
+                  </div>
+                  <div className="kpi-micro-bar">
+                    <div className={`kpi-micro-fill ${fill}`} style={{ width: `${pct}%` }} />
+                  </div>
+                </div>
+              ))}
+            </div>
 
-        </div>
+            {boms.length > 0 && (() => {
+              const rejectedCount = boms.filter(
+                (b) => b.status === 'Rejected' || b.status === 'Plan Failed'
+              ).length
+              return (
+                <div className="telemetry-bar-card">
+                  <div className="telemetry-bar-top">
+                    <span className="telemetry-bar-label">Request Pipeline Overview</span>
+                    <div className="telemetry-legend">
+                      <span className="telemetry-legend-item">
+                        <span className="telemetry-dot emerald" /> Approved <strong>{approvedCount}</strong>
+                      </span>
+                      <span className="telemetry-legend-item">
+                        <span className="telemetry-dot amber" /> Pending <strong>{pendingCount}</strong>
+                      </span>
+                      <span className="telemetry-legend-item">
+                        <span className="telemetry-dot violet" /> Changes <strong>{changesCount}</strong>
+                      </span>
+                      {rejectedCount > 0 && (
+                        <span className="telemetry-legend-item">
+                          <span className="telemetry-dot rose" /> Rejected <strong>{rejectedCount}</strong>
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="telemetry-track">
+                    {approvedCount > 0 && <div className="telemetry-seg emerald" style={{ width: `${(approvedCount / boms.length) * 100}%` }} />}
+                    {pendingCount > 0 && <div className="telemetry-seg amber" style={{ width: `${(pendingCount / boms.length) * 100}%` }} />}
+                    {changesCount > 0 && <div className="telemetry-seg violet" style={{ width: `${(changesCount / boms.length) * 100}%` }} />}
+                    {rejectedCount > 0 && <div className="telemetry-seg rose" style={{ width: `${(rejectedCount / boms.length) * 100}%` }} />}
+                  </div>
+                </div>
+              )
+            })()}
+          </>
+        )}
 
         {message && (
-
           <div className="user-message" role="status">
-
             {message}
-
           </div>
-
         )}
 
         {!showForm && (
-
           <section className="user-create-banner">
-
-            <div className="user-create-banner-icon">☁</div>
+            <div className="user-create-banner-icon">
+              <CloudLogoIcon size={24} />
+            </div>
 
             <div className="user-create-banner-text">
-
-              <h2>Create Infrastructure Request</h2>
-
+              <h2>Create New Infrastructure BOM</h2>
               <p>
-
-                Configure AWS resources and submit a Bill of
-
-                Materials for Cloud Engineer approval.
-
+                Configure AWS VPCs, subnets, route tables, and EC2 resources and
+                submit a Bill of Materials for review.
               </p>
-
             </div>
 
             <button
-
               className="user-primary-btn"
-
               onClick={() => setShowForm(true)}
-
             >
-
-              + Create New BOM
-
+              <PlusIcon size={15} />
+              <span>Create New BOM</span>
             </button>
-
           </section>
-
         )}
 
         {showForm && (
-
           <section className="user-panel user-bom-panel">
-
             <div className="user-panel-heading">
-
               <div>
-
                 <span className="user-section-label">
-
-                  INFRASTRUCTURE REQUEST
-
+                  INFRASTRUCTURE PROVISIONING WIZARD
                 </span>
 
                 <h2>
-
                   {editingBomId
-
                     ? 'Edit and Resubmit BOM'
-
                     : 'Create Bill of Materials'}
-
                 </h2>
-
               </div>
 
               <button
-
                 type="button"
-
                 className="user-close-btn"
-
+                aria-label="Close BOM form"
                 onClick={() => {
-
                   resetForm()
-
                   setShowForm(false)
-
                 }}
-
               >
-
-                ✕
-
+                <XIcon size={15} />
               </button>
-
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, margin: '0 0 18px', color: '#64748b', fontSize: 12 }}>
-              <span style={{ fontWeight: 700, color: formPage === 1 ? '#1d4ed8' : '#64748b' }}>1. Resource Configuration</span>
-              <span>→</span>
-              <span style={{ fontWeight: 700, color: formPage === 2 ? '#1d4ed8' : '#64748b' }}>2. Review & Submission</span>
+
+            <div className="user-stepper">
+              <div className={`user-step-pill ${formPage === 1 ? 'is-active' : 'is-complete'}`}>
+                <span className="user-step-num">1</span>
+                <span>Resource Configuration</span>
+              </div>
+              <span className={`user-step-connector ${formPage === 2 ? 'is-filled' : ''}`} aria-hidden="true" />
+              <div className={`user-step-pill ${formPage === 2 ? 'is-active' : ''}`}>
+                <span className="user-step-num">2</span>
+                <span>Review &amp; Submission</span>
+              </div>
+
+              <div className="user-blueprint-strip">
+                <span className="blueprint-chip indigo">
+                  {resources.filter((r) => r.service === 'VPC').length} VPC
+                </span>
+                <span className="blueprint-chip emerald">
+                  {resources.filter((r) => r.service === 'EC2').length} EC2
+                </span>
+                <span className="blueprint-chip violet">
+                  {resources.filter((r) => r.service === 'ROUTE_TABLE').length} Route Table
+                </span>
+              </div>
             </div>
 
             <form
@@ -4423,13 +4342,12 @@ function UserDashboard() {
 
               </div>
 
-              <div className="resource-configuration-list" style={{ display: 'flex', flexDirection: 'column', gap: 12, marginBottom: 20 }}>
+              <div className="resource-configuration-list">
                 {resources.map((item, index) => {
                   const isExpanded = activeIndex === index
                   const isAdded = addedResourceKeys.includes(item.resourceKey)
                   const vpcConfig = item.vpcConfiguration || {}
-                  const ec2Config = item.ec2Configuration || {}
-                  const resourceTitle = item.service === 'VPC'
+                                    const resourceTitle = item.service === 'VPC'
                     ? 'Amazon VPC'
                     : item.service === 'EC2'
                       ? 'Amazon EC2'
@@ -4467,53 +4385,41 @@ function UserDashboard() {
                           ]
                         : ['Configuration not started']
 
+                  const serviceIconClass = item.service === 'VPC'
+                    ? 'svc-vpc'
+                    : item.service === 'EC2'
+                      ? 'svc-ec2'
+                      : item.service === 'ROUTE_TABLE'
+                        ? 'svc-route'
+                        : 'svc-default'
+
                   return (
                     <div
                       key={item.resourceKey}
                       className={`resource-configuration-card${isExpanded ? ' is-expanded' : ''}`}
-                      style={{
-                        border: isExpanded ? '1px solid #2563eb' : '1px solid #dbe3ef',
-                        borderRadius: 12,
-                        background: '#fff',
-                        overflow: 'hidden',
-                        boxShadow: isExpanded ? '0 4px 14px rgba(37, 99, 235, 0.08)' : '0 1px 3px rgba(15, 23, 42, 0.04)'
-                      }}
                     >
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, padding: '16px 18px' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
-                          <div style={{
-                            width: 38,
-                            height: 38,
-                            flex: '0 0 38px',
-                            display: 'grid',
-                            placeItems: 'center',
-                            borderRadius: 10,
-                            background: item.service === 'VPC' ? '#eff6ff' : item.service === 'EC2' ? '#f0fdf4' : item.service === 'ROUTE_TABLE' ? '#f5f3ff' : '#f1f5f9',
-                            color: item.service === 'VPC' ? '#1d4ed8' : item.service === 'EC2' ? '#15803d' : item.service === 'ROUTE_TABLE' ? '#6d28d9' : '#64748b',
-                            fontWeight: 700
-                          }}>
-                            {item.service === 'VPC' ? 'V' : item.service === 'EC2' ? 'E' : item.service === 'ROUTE_TABLE' ? 'R' : index + 1}
+                      <div className="resource-card-header">
+                        <div className="resource-card-left">
+                          <div className={`resource-card-icon ${serviceIconClass}`}>
+                            {item.service === 'VPC'
+                              ? <NetworkIcon size={19} />
+                              : item.service === 'EC2'
+                                ? <ServerIcon size={19} />
+                                : item.service === 'ROUTE_TABLE'
+                                  ? <RouteIcon size={19} />
+                                  : <LayersIcon size={18} />}
                           </div>
-                          <div style={{ minWidth: 0 }}>
-                            <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                              <strong style={{ color: '#0f172a', fontSize: 14 }}>Resource {index + 1}</strong>
-                              <span style={{ color: '#64748b', fontSize: 12 }}>{resourceTitle}</span>
-                              <span style={{
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                borderRadius: 999,
-                                padding: '3px 8px',
-                                fontSize: 11,
-                                fontWeight: 600,
-                                color: isAdded ? '#166534' : '#92400e',
-                                background: isAdded ? '#f0fdf4' : '#fffbeb'
-                              }}>
+                          <div className="resource-card-meta">
+                            <div className="resource-card-title-row">
+                              <strong>Resource {index + 1}</strong>
+                              <span className="resource-card-service">{resourceTitle}</span>
+                              <span className={`resource-card-badge ${isAdded ? 'is-added' : 'is-draft'}`}>
                                 {isAdded ? 'Added' : 'Draft'}
                               </span>
                             </div>
-                            <div style={{ color: '#334155', fontSize: 13, marginTop: 4, overflowWrap: 'anywhere' }}>{resourceName}</div>
+                            <div className="resource-card-name">{resourceName}</div>
                             {!isExpanded && (
-                              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 14px', color: '#64748b', fontSize: 12, marginTop: 4 }}>
+                              <div className="resource-card-details">
                                 {resourceDetails.map((detail, detailIndex) => <span key={detailIndex}>{detail}</span>)}
                               </div>
                             )}
@@ -4530,8 +4436,8 @@ function UserDashboard() {
                       </div>
 
                       {isExpanded && (
-                        <div style={{ borderTop: '1px solid #e2e8f0', padding: 20, background: '#f8fafc' }}>
-                          <h3 style={{ marginTop: 0, marginBottom: 16, color: '#0f172a' }}>Configure Resource {index + 1}</h3>
+                        <div className="resource-card-body">
+                          <h3 className="resource-card-body-title">Configure Resource {index + 1}</h3>
                           <div className="user-form-grid">
                             <Field label="Cloud Service *">
                               <select
@@ -4551,7 +4457,7 @@ function UserDashboard() {
                           {isVpc && renderVpcForm()}
                           {isEc2 && renderEc2Form()}
                           {isRouteTable && renderRouteTableForm()}
-                          {!item.service && <p style={{ color: '#64748b', marginBottom: 0 }}>Select a service to configure this resource.</p>}
+                          {!item.service && <p style={{ color: 'var(--text-muted)', marginBottom: 0 }}>Select a service to configure this resource.</p>}
                         </div>
                       )}
                     </div>
@@ -4686,95 +4592,57 @@ function UserDashboard() {
               </Field>
 
               {isEc2 && (
-
-                <div className="user-panel" style={{ padding: 20 }}>
-
+                <div className="user-pricing-card">
                   <div className="user-form-section-title">
-
                     Cloud Cost Estimation
-
                   </div>
 
                   {pricing.status === 'Loading' && (
-
                     <p>Fetching EC2 pricing...</p>
-
                   )}
 
                   {pricing.status === 'Idle' && (
-
                     <p>Select an EC2 instance type to estimate cost.</p>
-
                   )}
 
                   {pricing.status === 'Unavailable' && (
-
                     <p>{pricing.message || 'Pricing unavailable.'}</p>
-
                   )}
 
                   {pricing.status === 'Available' &&
-
                     pricing.data && (
-
                     <>
-
-                      <h3>
-
+                      <h3 className="user-pricing-amount">
                         {Number.isFinite(
-
                           pricing.data.totalEstimatedMonthlyCost
-
                         )
-
                           ? new Intl.NumberFormat('en-US', {
-
                               style: 'currency',
-
                               currency:
-
                                 pricing.data.currency || 'USD'
-
                             }).format(
-
                               pricing.data.totalEstimatedMonthlyCost
-
                             )
-
                           : 'Total estimate unavailable'}
-
                         {' '}/ month
-
                       </h3>
 
                       <p>
-
-                        Instance Type: {pricing.data.instanceType}
-
+                        Instance Type: <strong>{pricing.data.instanceType}</strong>
                       </p>
 
                       <p>
-
                         Pricing Source: {pricing.data.pricingSource}
-
                       </p>
 
                       <small>
-
                         This estimate covers only the selected EC2
-
                         resource. It does not include the full BOM,
-
                         NAT gateway charges, or all networking costs.
-
                       </small>
-
                     </>
-
                   )}
-
                 </div>
-
               )}
 
               {message && (
@@ -4856,8 +4724,8 @@ function UserDashboard() {
 
         )}
 
-        {showForm && formPage === 2 && (
-        <section className="user-panel">
+        {(!showForm || formPage === 2) && (
+        <section className="user-panel" id="my-bom-requests">
 
           <div className="user-panel-heading user-history-heading">
 
@@ -4871,7 +4739,7 @@ function UserDashboard() {
 
               <h2>My BOM Requests</h2>
 
-              <p>Track your submitted infrastructure requests.</p>
+              <p>Track your submitted infrastructure requests and export sheets.</p>
 
             </div>
 
@@ -4928,48 +4796,38 @@ function UserDashboard() {
                 <tbody>
 
                   {filteredBoms.map((bom) => (
-
                     <tr key={bom._id}>
-
                       <td className="user-ticket">
-
-                        {bom.ticketId}
-
+                        <code>{bom.ticketId}</code>
                       </td>
 
-                      <td>{bom.projectName}</td>
-
-                      <td>{bom.environment}</td>
+                      <td className="user-project-name">{bom.projectName}</td>
 
                       <td>
-
-                        {(bom.cloudProvider || 'aws').toUpperCase()}
-
+                        <span className="user-env-pill">{bom.environment}</span>
                       </td>
 
-                      <td>{bom.region}</td>
+                      <td>
+                        <span className="user-provider-pill">
+                          {(bom.cloudProvider || 'aws').toUpperCase()}
+                        </span>
+                      </td>
+
+                      <td className="user-mono">{bom.region}</td>
 
                       <td>{bom.resources?.length || 0}</td>
 
                       <td>
-
                         <span
-
                           className={`user-status ${statusClass(
-
                             bom.status
-
                           )}`}
-
                         >
-
                           {bom.status}
-
                         </span>
-
                       </td>
 
-                      <td>{bom.engineerRemarks || '—'}</td>
+                      <td className="user-remarks">{bom.engineerRemarks || '—'}</td>
 
                       <td>
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -4992,21 +4850,13 @@ function UserDashboard() {
                       </td>
 
                       <td>
-
                         {bom.createdAt
-
                           ? new Date(
-
                               bom.createdAt
-
                             ).toLocaleDateString()
-
                           : '—'}
-
                       </td>
-
                     </tr>
-
                   ))}
 
                 </tbody>
@@ -5018,42 +4868,38 @@ function UserDashboard() {
           ) : (
 
             <div className="user-empty-state">
+              <div className="user-empty-icon">
+                <LayersIcon size={26} />
+              </div>
 
               <h3>
-
                 {search
-
                   ? 'No matching requests'
-
                   : 'No BOM requests yet'}
-
               </h3>
 
+              <p>
+                {search
+                  ? 'Try adjusting your search query.'
+                  : 'Create your first AWS infrastructure request to get started.'}
+              </p>
+
               <button
-
                 className="user-primary-btn"
-
                 onClick={() => setShowForm(true)}
-
               >
-
-                + Create New BOM
-
+                <PlusIcon size={15} />
+                <span>Create New BOM</span>
               </button>
-
             </div>
 
           )}
 
         </section>
         )}
-
-      </main>
-
-    </div>
-
+      </div>
+    </AppShell>
   )
-
 }
 
 export default UserDashboard
