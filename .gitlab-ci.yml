@@ -1,12 +1,12 @@
 stages:
   - verify
 
-hello-gitlab:
+frontend-ci:
   stage: verify
   tags:
     - cloud-portal-windows
   script:
-    - echo "Hello GitLab CI/CD!"
-    - echo "Cloud Infrastructure Portal"
-    - echo "My first pipeline is running on my own Windows machine"
-    - echo "Pipeline execution successful"
+    - Set-Location frontend
+    - npm ci
+    - npm run lint
+    - npm run build
