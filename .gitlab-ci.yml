@@ -1,7 +1,8 @@
 stages:
   - verify
+  - build
 
-frontend-ci:
+frontend-lint:
   stage: verify
   tags:
     - cloud-portal-windows
@@ -9,4 +10,21 @@ frontend-ci:
     - Set-Location frontend
     - npm ci
     - npm run lint
+
+backend-check:
+  stage: verify
+  tags:
+    - cloud-portal-windows
+  script:
+    - Set-Location backend
+    - npm ci
+    - node --check server.js
+
+frontend-build:
+  stage: build
+  tags:
+    - cloud-portal-windows
+  script:
+    - Set-Location frontend
+    - npm ci
     - npm run build
