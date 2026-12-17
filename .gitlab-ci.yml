@@ -18,6 +18,7 @@ backend-check:
   script:
     - Set-Location backend
     - npm ci
+    - npm test
     - node --check server.js
 
 frontend-build:
@@ -28,3 +29,9 @@ frontend-build:
     - Set-Location frontend
     - npm ci
     - npm run build
+mongodb-connectivity-check:
+  stage: verify
+  tags:
+    - cloud-portal-windows
+  script:
+    - Test-NetConnection 127.0.0.1 -Port 27020
